@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智能文件助手 - 智能文件传输系统</title>
+<link rel="stylesheet" href="/css/style.css?v=3">
+</head>
+<body>
+<div class="app-header">
+    <span class="logo">智能文件助手</span>
+    <div class="user-info">
+        <span id="headerUser"></span>
+        <span id="apiStatus" style="font-size:12px;color:var(--text-muted);"></span>
+        <button class="btn btn-outline btn-sm" id="btnAdmin" style="display:none;" onclick="window.location.href='/admin.html'">管理后台</button>
+        <button class="btn btn-outline btn-sm" onclick="logout()">退出</button>
+    </div>
+</div>
+
+<div class="chat-container">
+    <!-- Main Chat Area -->
+    <div class="chat-main">
+        <div class="chat-messages" id="chatMessages">
+            <div class="chat-msg assistant">
+                <div class="role">助手</div>
+                <div class="bubble">
+                    你好！我是智能文件助手。<br>
+                    你可以告诉我你需要什么类型的文件，我会帮你从文件库中找到合适的文件。<br>
+                    比如：<br>
+                    "我需要一份关于数据分析的报告"<br>
+                    "有哪些 Python 相关的文件？"<br>
+                    "列出所有 CSV 文件"
+                </div>
+            </div>
+        </div>
+        <div class="chat-input-area">
+            <input type="text" id="chatInput" placeholder="输入消息，描述你需要什么文件...">
+            <button class="btn btn-primary" onclick="sendMessage()">发送</button>
+            <button class="btn btn-outline" onclick="clearChat()">清屏</button>
+        </div>
+    </div>
+
+    <!-- Sidebar with file list -->
+    <div class="chat-sidebar">
+        <div class="card" style="padding:16px;">
+            <h3 style="margin-bottom:12px;">文件列表</h3>
+            <button class="btn btn-outline btn-sm" onclick="refreshFiles()" style="margin-bottom:12px;width:100%;">刷新列表</button>
+            <div class="file-list" id="fileList">
+                <div class="empty">加载中...</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Preview Modal -->
+<div class="modal-overlay" id="previewModal" style="display:none;">
+    <div class="modal">
+        <div class="modal-header">
+            <h3 id="previewTitle">文件预览</h3>
+            <button class="btn btn-outline btn-sm" onclick="closePreview()">关闭</button>
+        </div>
+        <div class="modal-body">
+            <pre id="previewContent">加载中...</pre>
+            <div id="previewBinary" style="display:none;padding:20px;text-align:center;">
+                <p id="previewBinaryMsg" style="margin-bottom:16px;color:var(--text-muted);"></p>
+                <p id="previewBinaryMeta" style="font-size:13px;color:var(--text-muted);margin-bottom:16px;"></p>
+                <button class="btn btn-primary" id="previewDownloadBtn" onclick="">下载文件</button>
+            </div>
+        </div>
+        <div class="modal-footer" id="previewFooterText">
+            <button class="btn btn-outline btn-sm" onclick="loadPreviewLines(10)">前 10 行</button>
+            <button class="btn btn-outline btn-sm" onclick="loadPreviewLines(50)">前 50 行</button>
+            <button class="btn btn-outline btn-sm" onclick="closePreview()">关闭</button>
+        </div>
+        <div class="modal-footer" id="previewFooterBinary" style="display:none;">
+            <button class="btn btn-primary btn-sm" onclick="closePreview()">关闭</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/config.js?v=3"></script>
+<script src="/js/common.js?v=3"></script>
+<script>
+if (!requireUser()) throw new Error("Access denied");
+
+const username = getUsername();
+const role = getRole();
+document.getElementById("headerUser").textContent = username + " (" + (role === "admin" ? "管理员" : "用户") + ")";
+if (role === "admin") document.getElementById("btnAdmin").style.display = "";
+
+let currentPreviewFileId = null;
+
+// ── File sidebar ──────────────────────────────────────────
+async function refreshFiles() {
+    const data = await api("GET", "/api/files");
+    const el = document.getElementById("fileList");
+    if (!data.ok || !data.files.length) {
+        el.innerHTML = '<div class="empty">暂无可用文件</div>';
+        return;
+    }
+    el.innerHTML = data.files.map(f => `
+        <div class="file-item">
+            <div class="info">
+                <div class="name" title="${esc(f.original_name)}">${esc(f.original_name)}</div>
+                <div class="meta">${(f.file_size / 1024).toFixed(1)} KB</div>
+            </div>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+                <button class="btn btn-outline btn-xs" onclick="openPreview(${f.id}, '${esc(f.original_name)}')">预览</button>
+                <button class="btn btn-primary btn-xs" onclick="downloadFile(${f.id})">下载</button>
+            </div>
+        </div>
+    `).join("");
+}
+
+// ── Chat ──────────────────────────────────────────────────
+async function sendMessage() {
+    const input = document.getElementById("chatInput");
+    const msg = input.value.trim();
+    if (!msg) return;
+    input.value = "";
+
+    addMessage("user", msg);
+    addMessage("assistant", "思考中...", true);
+
+    try {
+        const data = await api("POST", "/api/chat", { message: msg });
+        // Remove typing indicator
+        const typing = document.querySelector(".chat-msg.typing");
+        if (typing) typing.remove();
+
+        if (data.ok) {
+            addMessage("assistant", data.reply);
+        } else {
+            addMessage("assistant", "抱歉，" + data.error);
+        }
+    } catch (e) {
+        const typing = document.querySelector(".chat-msg.typing");
+        if (typing) typing.remove();
+        addMessage("assistant", "抱歉，请求失败，请检查网络连接。");
+    }
+}
+
+function addMessage(role, content, isTyping) {
+    const container = document.getElementById("chatMessages");
+    // Remove existing typing indicator
+    const existing = container.querySelector(".chat-msg.typing");
+    if (existing) existing.remove();
+
+    const div = document.createElement("div");
+    div.className = "chat-msg " + role + (isTyping ? " typing" : "");
+    div.innerHTML = `
+        <div class="role">${role === "user" ? username : "助手"}</div>
+        <div class="bubble">${formatContent(content)}</div>
+    `;
+    container.appendChild(div);
+    container.scrollTop = container.scrollHeight;
+}
+
+function formatContent(text) {
+    let html = esc(text);
+    // Replace [文件:ID] tags with download buttons
+    html = html.replace(
+        /\[文件[:：]\s*(\d+)\]/gi,
+        function(match, id) {
+            return ' <button class="btn btn-primary btn-xs" onclick="downloadFile(' + id + ')" style="margin:2px 4px;">下载 (ID:' + id + ')</button> ';
+        }
+    );
+    html = html.replace(/\n/g, "<br>");
+    html = html.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank">$1</a>');
+    return html;
+}
+
+async function clearChat() {
+    document.getElementById("chatMessages").innerHTML = `
+        <div class="chat-msg assistant">
+            <div class="role">助手</div>
+            <div class="bubble">聊天已清空。有什么我可以帮你的？</div>
+        </div>
+    `;
+}
+
+// ── Preview ───────────────────────────────────────────────
+async function openPreview(fileId, filename) {
+    currentPreviewFileId = fileId;
+    document.getElementById("previewTitle").textContent = "预览: " + filename;
+    document.getElementById("previewModal").style.display = "flex";
+    await loadPreviewLines(10);
+}
+
+async function loadPreviewLines(lines) {
+    if (!currentPreviewFileId) return;
+
+    const textFooter = document.getElementById("previewFooterText");
+    const binFooter = document.getElementById("previewFooterBinary");
+    const preEl = document.getElementById("previewContent");
+    const binEl = document.getElementById("previewBinary");
+    const downloadBtn = document.getElementById("previewDownloadBtn");
+
+    preEl.style.display = "none";
+    binEl.style.display = "none";
+    textFooter.style.display = "none";
+    binFooter.style.display = "none";
+    preEl.textContent = "加载中...";
+
+    const data = await api("GET", `/api/files/${currentPreviewFileId}/preview?lines=${lines}`);
+
+    if (!data.ok) {
+        preEl.style.display = "block";
+        preEl.textContent = "预览失败: " + data.error;
+        textFooter.style.display = "flex";
+        binFooter.style.display = "none";
+        return;
+    }
+
+    if (data.type === "text") {
+        preEl.style.display = "block";
+        preEl.textContent = data.content || "(空文件)";
+        textFooter.style.display = "flex";
+        binFooter.style.display = "none";
+    } else {
+        binEl.style.display = "block";
+        document.getElementById("previewBinaryMsg").textContent = data.message;
+        const sizeKb = (data.file_size / 1024).toFixed(1);
+        document.getElementById("previewBinaryMeta").textContent =
+            `文件类型: ${data.ext} | 大小: ${sizeKb} KB | MIME: ${data.mime_type}`;
+        downloadBtn.onclick = () => downloadFile(currentPreviewFileId);
+        binFooter.style.display = "flex";
+        textFooter.style.display = "none";
+    }
+}
+
+async function downloadFile(fileId) {
+    try {
+        const resp = await fetch(`/api/files/${fileId}/download`, {
+            headers: { "Authorization": "Bearer " + getToken() }
+        });
+        if (!resp.ok) throw new Error("下载失败");
+        const blob = await resp.blob();
+        const disposition = resp.headers.get("Content-Disposition") || "";
+        const match = disposition.match(/filename="?(.+?)"?$/);
+        const filename = match ? match[1] : "download";
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    } catch (e) {
+        alert("下载失败: " + e.message);
+    }
+}
+
+function closePreview() {
+    document.getElementById("previewModal").style.display = "none";
+    currentPreviewFileId = null;
+}
+
+// ── Keyboard shortcut ─────────────────────────────────────
+document.getElementById("chatInput").addEventListener("keydown", function(e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+    }
+});
+
+// ── Helpers ───────────────────────────────────────────────
+function esc(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+// ── Init ──────────────────────────────────────────────────
+refreshFiles();
+</script>
+</body>
+</html>

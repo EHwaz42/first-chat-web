@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>管理后台 - 智能文件传输系统</title>
+<link rel="stylesheet" href="/css/style.css?v=4">
+</head>
+<body>
+<div class="app-header">
+    <span class="logo">管理后台</span>
+    <div class="user-info">
+        <span id="headerUser"></span>
+        <button class="btn btn-outline btn-sm" onclick="window.location.href='/user.html'">用户界面</button>
+        <button class="btn btn-outline btn-sm" onclick="logout()">退出</button>
+    </div>
+</div>
+
+<div class="app-content">
+    <div class="tabs">
+        <button class="tab active" onclick="switchTab('files')">文件管理</button>
+        <button class="tab" onclick="switchTab('users')">用户管理</button>
+        <button class="tab" onclick="switchTab('api')">AI API 配置</button>
+    </div>
+
+    <!-- Files Tab -->
+    <div id="tab-files" class="tab-panel active">
+        <div class="card">
+            <h2>上传文件</h2>
+            <div class="form-row">
+                <input type="file" id="fileInput" accept="*/*,.docx,.xlsx,.pptx,.pdf,.doc,.xls,.ppt,.odt,.ods,.odp,.txt,.csv,.json,.log,.py,.md,.html,.xml">
+                <button class="btn btn-primary" onclick="uploadFile()">上传</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>文件列表</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>ID</th><th>文件名</th><th>大小</th><th>上传者</th><th>时间</th><th>操作</th></tr>
+                    </thead>
+                    <tbody id="fileTableBody"></tbody>
+                </table>
+            </div>
+            <div id="fileEmpty" class="empty" style="display:none;">暂无文件</div>
+        </div>
+    </div>
+
+    <!-- Users Tab -->
+    <div id="tab-users" class="tab-panel">
+        <div class="card">
+            <h2>添加用户</h2>
+            <div class="form-row">
+                <input type="text" id="newUsername" placeholder="用户名">
+                <input type="password" id="newPassword" placeholder="密码">
+                <select id="newRole">
+                    <option value="user">普通用户</option>
+                    <option value="admin">管理员</option>
+                </select>
+                <button class="btn btn-primary" onclick="createUser()">添加</button>
+            </div>
+        </div>
+        <div class="card">
+            <h2>用户列表</h2>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>ID</th><th>用户名</th><th>角色</th><th>创建时间</th><th>操作</th></tr>
+                    </thead>
+                    <tbody id="userTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- API Config Tab -->
+    <div id="tab-api" class="tab-panel">
+        <div class="card">
+            <h2>AI API 配置</h2>
+            <div class="form-row" style="flex-direction:column;align-items:stretch;">
+                <label>API 类型</label>
+                <select id="apiProvider" style="width:100%;" onchange="onProviderChange()">
+                    <option value="openai">OpenAI 兼容接口 (DeepSeek/OpenAI/通义千问等)</option>
+                    <option value="ollama">Ollama 本地模型</option>
+                </select>
+                <label>API Base URL</label>
+                <input type="text" id="apiBaseUrl" placeholder="https://api.deepseek.com/v1">
+                <div style="font-size:12px;color:var(--text-muted);margin-top:-12px;margin-bottom:4px;">
+                    常用: DeepSeek=https://api.deepseek.com/v1 | OpenAI=https://api.openai.com/v1
+                </div>
+                <label>API Key</label>
+                <input type="password" id="apiKey" placeholder="sk-... (Ollama 可留空)">
+                <label>模型名称</label>
+                <input type="text" id="modelName" placeholder="deepseek-chat / gpt-3.5-turbo / qwen-turbo">
+                <div style="font-size:12px;color:var(--text-muted);margin-top:-12px;margin-bottom:4px;">
+                    常用: DeepSeek=deepseek-chat | OpenAI=gpt-3.5-turbo | 通义千问=qwen-turbo
+                </div>
+                <button class="btn btn-primary" onclick="saveApiConfig()" style="margin-top:8px;">保存配置</button>
+                <button class="btn btn-outline btn-sm" onclick="testApiConnection()" style="margin-top:8px;">测试连接</button>
+                <div id="apiTestResult" style="margin-top:8px;font-size:13px;"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Preview Modal -->
+<div class="modal-overlay" id="previewModal" style="display:none;">
+    <div class="modal">
+        <div class="modal-header">
+            <h3 id="previewTitle">文件预览</h3>
+            <button class="btn btn-outline btn-sm" onclick="closePreview()">关闭</button>
+        </div>
+        <div class="modal-body">
+            <pre id="previewContent">加载中...</pre>
+            <div id="previewBinary" style="display:none;padding:20px;text-align:center;">
+                <p id="previewBinaryMsg" style="margin-bottom:16px;color:var(--text-muted);"></p>
+                <p id="previewBinaryMeta" style="font-size:13px;color:var(--text-muted);margin-bottom:16px;"></p>
+                <button class="btn btn-primary" id="previewDownloadBtn" onclick="">下载文件</button>
+            </div>
+        </div>
+        <div class="modal-footer" id="previewFooterText">
+            <button class="btn btn-outline btn-sm" onclick="loadPreview(10)">前 10 行</button>
+            <button class="btn btn-outline btn-sm" onclick="loadPreview(50)">前 50 行</button>
+            <button class="btn btn-outline btn-sm" onclick="closePreview()">关闭</button>
+        </div>
+        <div class="modal-footer" id="previewFooterBinary" style="display:none;">
+            <button class="btn btn-primary btn-sm" onclick="closePreview()">关闭</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/config.js?v=4"></script>
+<script src="/js/common.js?v=4"></script>
+<script>
+if (!requireAdmin()) throw new Error("Access denied");
+document.getElementById("headerUser").textContent = getUsername() + " (管理员)";
+
+let currentPreviewFileId = null;
+
+// ── Tabs ──────────────────────────────────────────────────
+function switchTab(name) {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    document.querySelector(`.tab[onclick="switchTab('${name}')"]`).classList.add("active");
+    document.getElementById("tab-" + name).classList.add("active");
+    if (name === "files") loadFiles();
+    if (name === "users") loadUsers();
+    if (name === "api") loadApiConfig();
+}
+
+// ── Files ─────────────────────────────────────────────────
+async function uploadFile() {
+    const input = document.getElementById("fileInput");
+    if (!input.files.length) return alert("请选择文件");
+    const fd = new FormData();
+    fd.append("file", input.files[0]);
+    const data = await apiUpload("/api/admin/upload", fd);
+    if (data.ok) { input.value = ""; loadFiles(); toast("上传成功", "success"); }
+    else toast(data.error, "error");
+}
+
+async function loadFiles() {
+    const data = await api("GET", "/api/admin/files");
+    const tbody = document.getElementById("fileTableBody");
+    const empty = document.getElementById("fileEmpty");
+    if (!data.ok || !data.files.length) { tbody.innerHTML = ""; empty.style.display = "block"; return; }
+    empty.style.display = "none";
+    tbody.innerHTML = data.files.map(f => `
+        <tr>
+            <td>${f.id}</td>
+            <td>${esc(f.original_name)}</td>
+            <td>${(f.file_size / 1024).toFixed(1)} KB</td>
+            <td>${esc(f.uploaded_by || "-")}</td>
+            <td>${f.created_at}</td>
+            <td>
+                <button class="btn btn-outline btn-xs" onclick="openPreview(${f.id}, '${esc(f.original_name)}')">预览</button>
+                <button class="btn btn-primary btn-xs" onclick="downloadFile(${f.id})">下载</button>
+                <button class="btn btn-danger btn-xs" onclick="deleteFile(${f.id})">删除</button>
+            </td>
+        </tr>
+    `).join("");
+}
+
+async function deleteFile(id) {
+    if (!confirm("确定删除此文件？")) return;
+    const data = await api("DELETE", `/api/admin/files/${id}`);
+    if (data.ok) { loadFiles(); toast("已删除", "success"); }
+    else toast(data.error, "error");
+}
+
+// ── Users ─────────────────────────────────────────────────
+async function createUser() {
+    const username = document.getElementById("newUsername").value.trim();
+    const password = document.getElementById("newPassword").value.trim();
+    const role = document.getElementById("newRole").value;
+    if (!username || !password) return toast("用户名和密码不能为空", "error");
+    const data = await api("POST", "/api/admin/users", { username, password, role });
+    if (data.ok) {
+        document.getElementById("newUsername").value = "";
+        document.getElementById("newPassword").value = "";
+        loadUsers();
+        toast("用户创建成功", "success");
+    } else toast(data.error, "error");
+}
+
+async function loadUsers() {
+    const data = await api("GET", "/api/admin/users");
+    const tbody = document.getElementById("userTableBody");
+    tbody.innerHTML = data.users.map(u => `
+        <tr>
+            <td>${u.id}</td>
+            <td>${esc(u.username)}</td>
+            <td><span class="badge badge-${u.role}">${u.role === "admin" ? "管理员" : "用户"}</span></td>
+            <td>${u.created_at}</td>
+            <td>
+                <button class="btn btn-danger btn-xs" onclick="deleteUser(${u.id}, '${esc(u.username)}')">删除</button>
+            </td>
+        </tr>
+    `).join("");
+}
+
+async function deleteUser(id, name) {
+    if (!confirm(`确定删除用户 "${name}"？`)) return;
+    const data = await api("DELETE", `/api/admin/users/${id}`);
+    if (data.ok) { loadUsers(); toast("已删除", "success"); }
+    else toast(data.error, "error");
+}
+
+// ── API Config ────────────────────────────────────────────
+async function loadApiConfig() {
+    const data = await api("GET", "/api/admin/api-config");
+    if (data.ok) {
+        document.getElementById("apiProvider").value = data.config.provider;
+        document.getElementById("apiKey").value = data.config.api_key;
+        document.getElementById("apiBaseUrl").value = data.config.api_base_url;
+        document.getElementById("modelName").value = data.config.model_name;
+    }
+}
+
+async function saveApiConfig() {
+    const data = await api("PUT", "/api/admin/api-config", {
+        provider: document.getElementById("apiProvider").value,
+        api_key: document.getElementById("apiKey").value,
+        api_base_url: document.getElementById("apiBaseUrl").value,
+        model_name: document.getElementById("modelName").value,
+    });
+    if (data.ok) toast("API配置已保存", "success");
+    else toast(data.error, "error");
+}
+
+function onProviderChange() {
+    const provider = document.getElementById("apiProvider").value;
+    if (provider === "ollama") {
+        document.getElementById("apiBaseUrl").placeholder = "http://localhost:11434";
+        document.getElementById("modelName").placeholder = "llama3 / qwen2.5 / deepseek-r1";
+        document.getElementById("apiKey").placeholder = "Ollama 无需 API Key";
+    } else {
+        document.getElementById("apiBaseUrl").placeholder = "https://api.deepseek.com/v1";
+        document.getElementById("modelName").placeholder = "deepseek-chat / gpt-3.5-turbo / qwen-turbo";
+        document.getElementById("apiKey").placeholder = "sk-...";
+    }
+}
+
+async function testApiConnection() {
+    const resultEl = document.getElementById("apiTestResult");
+    resultEl.textContent = "测试中...";
+    resultEl.style.color = "var(--text-muted)";
+
+    // First save current config
+    const saveData = await api("PUT", "/api/admin/api-config", {
+        provider: document.getElementById("apiProvider").value,
+        api_key: document.getElementById("apiKey").value,
+        api_base_url: document.getElementById("apiBaseUrl").value,
+        model_name: document.getElementById("modelName").value,
+    });
+    if (!saveData.ok) {
+        resultEl.textContent = "保存配置失败: " + saveData.error;
+        resultEl.style.color = "var(--danger)";
+        return;
+    }
+
+    // Test with a simple chat
+    const data = await api("POST", "/api/chat", { message: "你好，请回复'连接成功'这两个字" });
+    if (data.ok) {
+        resultEl.textContent = "连接成功! AI回复: " + data.reply.substring(0, 100);
+        resultEl.style.color = "var(--success)";
+    } else {
+        resultEl.textContent = "连接失败: " + data.error;
+        resultEl.style.color = "var(--danger)";
+    }
+}
+
+async function downloadFile(fileId) {
+    try {
+        const resp = await fetch(`/api/files/${fileId}/download`, {
+            headers: { "Authorization": "Bearer " + getToken() }
+        });
+        if (!resp.ok) throw new Error("下载失败 (HTTP " + resp.status + ")");
+        const blob = await resp.blob();
+        const disposition = resp.headers.get("Content-Disposition") || "";
+        const match = disposition.match(/filename="?(.+?)"?$/);
+        const filename = match ? match[1] : "download";
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    } catch (e) {
+        toast("下载失败: " + e.message, "error");
+    }
+}
+
+// ── Preview ───────────────────────────────────────────────
+async function openPreview(fileId, filename) {
+    currentPreviewFileId = fileId;
+    document.getElementById("previewTitle").textContent = "文件预览: " + filename;
+    document.getElementById("previewModal").style.display = "flex";
+    await loadPreview(10);
+}
+
+async function loadPreview(lines) {
+    if (!currentPreviewFileId) return;
+
+    const textFooter = document.getElementById("previewFooterText");
+    const binFooter = document.getElementById("previewFooterBinary");
+    const preEl = document.getElementById("previewContent");
+    const binEl = document.getElementById("previewBinary");
+    const downloadBtn = document.getElementById("previewDownloadBtn");
+
+    preEl.style.display = "none";
+    binEl.style.display = "none";
+    textFooter.style.display = "none";
+    binFooter.style.display = "none";
+    preEl.textContent = "加载中...";
+
+    const data = await api("GET", `/api/files/${currentPreviewFileId}/preview?lines=${lines}`);
+
+    if (!data.ok) {
+        preEl.style.display = "block";
+        preEl.textContent = "预览失败: " + data.error;
+        textFooter.style.display = "flex";
+        binFooter.style.display = "none";
+        return;
+    }
+
+    if (data.type === "text") {
+        preEl.style.display = "block";
+        preEl.textContent = data.content || "(空文件)";
+        textFooter.style.display = "flex";
+        binFooter.style.display = "none";
+    } else {
+        // Binary file
+        binEl.style.display = "block";
+        document.getElementById("previewBinaryMsg").textContent = data.message;
+        const sizeKb = (data.file_size / 1024).toFixed(1);
+        document.getElementById("previewBinaryMeta").textContent =
+            `文件类型: ${data.ext} | 大小: ${sizeKb} KB | MIME: ${data.mime_type}`;
+        downloadBtn.onclick = () => downloadFile(currentPreviewFileId);
+        binFooter.style.display = "flex";
+        textFooter.style.display = "none";
+    }
+}
+
+function closePreview() {
+    document.getElementById("previewModal").style.display = "none";
+    currentPreviewFileId = null;
+}
+
+// ── Helpers ───────────────────────────────────────────────
+function esc(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function toast(msg, type) {
+    const c = document.querySelector(".toast-container") || (() => {
+        const el = document.createElement("div");
+        el.className = "toast-container";
+        document.body.appendChild(el);
+        return el;
+    })();
+    const t = document.createElement("div");
+    t.className = "toast " + type;
+    t.textContent = msg;
+    c.appendChild(t);
+    setTimeout(() => t.remove(), 3000);
+}
+
+loadFiles();
+</script>
+</body>
+</html>
